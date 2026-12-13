@@ -2,7 +2,7 @@ import { readSessionEventSources } from './session-events.js'
 import crypto from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
-import readline from 'node:readline'
+import { readJsonlLines } from './jsonl.js'
 import Database from 'better-sqlite3'
 import { collectFilesRecursive } from './adapters/shared.js'
 import { throwIfAborted } from './abort.js'
@@ -27,6 +27,7 @@ export type SessionSourceErrorCode =
   | 'SESSION_NOT_INDEXED'
   | 'SESSION_AGENT_MISMATCH'
   | 'SESSION_INDEX_UNAVAILABLE'
+  | 'SESSION_DELETED'
   | 'SOURCE_NOT_FOUND'
   | 'SOURCE_EMPTY'
   | 'SOURCE_FORMAT_INVALID'
@@ -203,16 +204,9 @@ async function readJsonlMessages(
   const messages: SessionSourceMessage[] = []
   let readError: unknown
   for (const file of watermark.files) {
-    if (file.size === 0) continue
-    const input = fs.createReadStream(file.filePath, {
-      encoding: 'utf8',
-      start: 0,
-      end: file.size - 1,
-    })
-    const lines = readline.createInterface({ input, crlfDelay: Number.POSITIVE_INFINITY })
     let lineNumber = 0
     try {
-      for await (const rawLine of lines) {
+      for await (const rawLine of readJsonlLines(file.filePath, file.size)) {
         throwIfAborted(signal)
         lineNumber++
         const line = lineNumber === 1 ? rawLine.replace(/^\uFEFF/, '') : rawLine
@@ -231,9 +225,6 @@ async function readJsonlMessages(
       }
     } catch (error) {
       readError = error
-    } finally {
-      lines.close()
-      input.destroy()
     }
     if (readError) break
   }
@@ -600,7 +591,7 @@ export async function readSessionSources(
       }))
       continue
     }
-    if (session.status === 'missing' || session.status === 'error') {
+    if ((session.status === 'missing' && session.agent !== 't3') || session.status === 'error') {
       results.push(result(reference, 'unavailable', [], {
         projectSlug: session.slug,
         errorCode: 'SESSION_INDEX_UNAVAILABLE',
@@ -614,7 +605,12 @@ export async function readSessionSources(
       if (session.agent === 't3' || session.agent === 'antigravity') {
         const [source] = await readSessionEventSources([reference], { homeDir: options.homeDir, signal: options.signal })
         if (!source.sourceRevision || source.status === 'failed' || source.status === 'unavailable') {
-          throw new SourceReaderError(source.errorCode ?? 'SOURCE_READ_FAILED', source.errorMessage ?? '无法读取会话')
+          results.push(result(reference, source.status === 'unavailable' ? 'unavailable' : 'failed', [], {
+            projectSlug: session.slug,
+            errorCode: source.errorCode ?? 'SOURCE_READ_FAILED',
+            errorMessage: source.errorMessage ?? '无法读取会话',
+          }))
+          continue
         }
         readAttempt = { sourceRevision: source.sourceRevision, messages: source.events
           .filter(event => event.kind !== 'metadata')

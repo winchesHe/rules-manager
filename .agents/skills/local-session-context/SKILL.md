@@ -19,7 +19,7 @@ description: 手动触发。
    - 最近、最新、全部、按关键词或需要完整 coverage 的检索：停止在 prepare 之前，报告 `scan_required`/`scan_failed`，不得把旧索引结果当成最新结果。
    - 用户明确提供 Session ID、event 或 part 的定向回读：可以在用户接受的前提下继续，但必须标记 `indexFreshness=stale`、列出 scan limitation，且不得声称候选集合完整。
 5. scan 成功后执行 `context prepare`，确认 `contentMode=live-source`、`contentStored=false`，记录 `runId`、coverage、`sessionCount`、scan receipt 和 limitations。prepare 不保存或返回正文。
-6. 若 `coverage.unknown > 0`，用 `context outcomes <runId> --status unknown` 按 `nextCursor` 逐页读完未知项；继续读取已命中上下文，但不得断言“已找到全部相关 Session”。
+6. 全量读取最近一段时间的 Session 或按条件检索时，单列 `coverage.deleted` 中经 T3 确认已删除的记录，需要明细时用 `context outcomes <runId> --status deleted`。若 `coverage.unknown > 0`，用 `context outcomes <runId> --status unknown` 按 `nextCursor` 逐页读完未知项；继续读取已命中上下文，但不得断言“已找到全部相关 Session”。
 7. 用 `context sessions <runId>` 按 `nextCursor` 逐页读完命中 Session 摘要；摘要只含 `proofCount/proofKinds/toolFamilies`，完整 proof 用 `context proofs` 分页读取。
 8. 联调复盘默认走最新证据上下文：分页读 prepare proof，按 event index 执行 live `context locate`，只合并当前 `suggestedFromPart..suggestedToPart`，再逐 part 执行 live `context read`。若返回 `selectionChanged=true` 或当前状态不是 matched，不把该 Session 继续算作相关；必要时重新 prepare。
 9. 用户明确要求“完整 Session”或执行最近 7 天全量总结时，才先读每个 Session 的 part 1 获取当前 `partCount`，再读 `2..partCount`。普通 event 可直接分析；`event_segment` 必须按同一 `eventHash` 收齐。跨 part 的 source revision 改变时，从 part 1 重读一次；再次变化则明确标为未完整读取。

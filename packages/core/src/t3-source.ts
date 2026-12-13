@@ -51,6 +51,12 @@ export function listT3Threads(file: string): T3Thread[] {
     db.prepare(threadsSql + ' ORDER BY updated_at DESC, thread_id').all() as T3Thread[])
 }
 
+export function isT3ThreadDeleted(file: string, id: string): boolean {
+  return withDatabase(file, db => Boolean(db.prepare(
+    'SELECT 1 FROM orchestration_v2_projection_threads WHERE thread_id = ? AND deleted_at IS NOT NULL',
+  ).get(id)))
+}
+
 export function readT3Thread(file: string, id: string) {
   return withDatabase(file, db => db.transaction(() => {
     const thread = db.prepare(threadsSql + ' AND thread_id = ?').get(id) as T3Thread | undefined

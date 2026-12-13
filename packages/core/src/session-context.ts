@@ -1,3 +1,4 @@
+import { isZstdFile, readJsonlPrefix } from './jsonl.js'
 import { antigravityTitle } from './antigravity-source.js'
 import { t3Title } from './t3-source.js'
 import Database from 'better-sqlite3'
@@ -326,32 +327,25 @@ function readCopilotTitle(sourcePath: string): string | null {
 }
 
 function readJsonlTitle(sourcePath: string, agent: AgentName): string | null {
-  if (!sourcePath.endsWith('.jsonl')) return null
+  if (!sourcePath.endsWith('.jsonl') && !isZstdFile(sourcePath)) return null
   try {
-    const descriptor = fs.openSync(sourcePath, 'r')
-    try {
-      const buffer = Buffer.allocUnsafe(512 * 1024)
-      const bytesRead = fs.readSync(descriptor, buffer, 0, buffer.length, 0)
-      const lines = buffer.toString('utf8', 0, bytesRead).split(/\r?\n/)
-      let firstUserMessage: string | null = null
-      for (const line of lines) {
-        if (!line.trim()) continue
-        let record: Record<string, unknown>
-        try {
-          record = JSON.parse(line) as Record<string, unknown>
-        } catch {
-          continue
-        }
-        if (agent === 'claude' && record.type === 'ai-title') {
-          const aiTitle = record.aiTitle
-          if (typeof aiTitle === 'string' && aiTitle.trim()) return normalizeTitle(aiTitle)
-        }
-        firstUserMessage ??= userMessageText(record)
+    const lines = readJsonlPrefix(sourcePath).split(/\r?\n/)
+    let firstUserMessage: string | null = null
+    for (const line of lines) {
+      if (!line.trim()) continue
+      let record: Record<string, unknown>
+      try {
+        record = JSON.parse(line) as Record<string, unknown>
+      } catch {
+        continue
       }
-      return firstUserMessage
-    } finally {
-      fs.closeSync(descriptor)
+      if (agent === 'claude' && record.type === 'ai-title') {
+        const aiTitle = record.aiTitle
+        if (typeof aiTitle === 'string' && aiTitle.trim()) return normalizeTitle(aiTitle)
+      }
+      firstUserMessage ??= userMessageText(record)
     }
+    return firstUserMessage
   } catch {
     return null
   }

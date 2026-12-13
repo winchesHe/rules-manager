@@ -3,6 +3,7 @@ import os from 'node:os'
 import path from 'node:path'
 import Database from 'better-sqlite3'
 import { runScan } from '../../src/scanner'
+import { createSessionContextRun, listSessionContextOutcomes, closeSessionContextRun } from '../../src/session-context-run'
 import { runSessionQuery } from '../../src/session-query'
 import { readSessionEventSources } from '../../src/session-events'
 import { readSessionSources } from '../../src/session-source-reader'
@@ -85,5 +86,40 @@ describe('T3、Antigravity 与 Grok 的统一会话', () => {
     db.exec(`INSERT INTO orchestration_v2_projection_messages VALUES ('host','2','user','2','{"createdBy":"user","text":"原生正文"}','2')`)
     await runScan({ homeDir: home, agents: ['t3'] })
     expect((await matches('原生正文')).sort()).toEqual([native,'t3-host'])
+  })
+
+  it('删除标记单独计数，丢失的行仍为未知，恢复后可再次检索', async () => {
+    const scope = { version: 2, scope: { agents: ['t3'] } }
+    const options = { homeDir: home }
+    db.exec(`INSERT INTO orchestration_v2_projection_threads VALUES ('lost','project','缺行','grok','1','2',NULL)`)
+    await runScan({ ...options, agents: ['t3'] })
+    db.exec(`UPDATE orchestration_v2_projection_threads SET deleted_at='3' WHERE thread_id='host';
+      DELETE FROM orchestration_v2_projection_threads WHERE thread_id='lost'`)
+    for (const rescan of [false, true]) {
+      if (rescan) await runScan({ ...options, agents: ['t3'] })
+      const query = await runSessionQuery(scope, options)
+      expect(query.coverage).toMatchObject({ deleted: 1, candidates: 1, inspected: 0, unknown: 1, unknownSource: 1 })
+      const { runId } = createSessionContextRun(query, { parentDir: home })
+      try {
+        const deleted = listSessionContextOutcomes(runId, { status: 'deleted' }, home)
+        expect(deleted.items).toMatchObject([{ sessionId: 't3-host', errorCode: 'SESSION_DELETED' }])
+        const unknown = listSessionContextOutcomes(runId, { status: 'unknown' }, home)
+        expect(unknown.items.map(m => m.sessionId)).toEqual(['t3-lost'])
+      } finally {
+        closeSessionContextRun(runId, home)
+      }
+    }
+    db.exec("UPDATE orchestration_v2_projection_threads SET deleted_at=NULL WHERE thread_id='host'")
+    await runScan({ ...options, agents: ['t3'] })
+    expect(await matches('宿主标题', 'title')).toEqual(['t3-host'])
+  })
+
+  it('不能访问 T3 源库时保留未知状态', async () => {
+    db.exec("UPDATE orchestration_v2_projection_threads SET deleted_at='3' WHERE thread_id='host'")
+    await runScan({ homeDir: home, agents: ['t3'] })
+    fs.renameSync(db.name, db.name + '.offline')
+    const query = await runSessionQuery({ version: 2, scope: { agents: ['t3'] } }, { homeDir: home })
+    expect(query.coverage).toMatchObject({ candidates: 1, unknown: 1, unknownSource: 1 })
+    expect(query.outcomes[0]).toMatchObject({ selectionStatus: 'unknown', errorCode: 'SOURCE_READ_FAILED' })
   })
 })

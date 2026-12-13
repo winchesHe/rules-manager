@@ -25,7 +25,7 @@ async function waitForSpinnerFrame(): Promise<void> {
 }
 
 export function formatScanSummary(summary: ScanSummary): string {
-  return `新增 ${summary.new} · 更新 ${summary.updated} · 删除 ${summary.missing} · 错误 ${summary.errors}`
+  return `新增 ${summary.new} · 更新 ${summary.updated} · 未发现 ${summary.missing} · 错误 ${summary.errors}`
 }
 
 function progressMessage(progress: ScanProgress): string {

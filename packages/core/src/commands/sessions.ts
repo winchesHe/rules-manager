@@ -1,7 +1,7 @@
 import { readSessionEventSources } from '../session-events.js'
 import fs from 'node:fs'
 import path from 'node:path'
-import readline from 'node:readline'
+import { readJsonlLines } from '../jsonl.js'
 import Database from 'better-sqlite3'
 import { collectFilesRecursive } from '../adapters/shared.js'
 import { resolveWorkspace } from '../workspace.js'
@@ -139,62 +139,43 @@ async function writeStreamRecord(
   }
 }
 
+async function* jsonlRecords(sourcePath: string, agent: string, stream: boolean) {
+  for (const filePath of jsonlFiles(sourcePath, agent, !stream)) {
+    if (agent === 'gemini' && path.extname(filePath).toLowerCase() === '.json') {
+      try {
+        yield JSON.parse(fs.readFileSync(filePath, 'utf8'))
+      } catch {
+        throw new Error(`${agent} JSON 解析失败：${filePath}`)
+      }
+      continue
+    }
+    let lineNumber = 0
+    for await (const rawLine of readJsonlLines(filePath, undefined, stream ? undefined : MAX_SHOW_BYTES)) {
+      lineNumber++
+      const line = rawLine.replace(/^\uFEFF/, '')
+      if (!line.trim()) continue
+      let record: unknown
+      try {
+        record = JSON.parse(line)
+      } catch {
+        throw new Error(`${agent} JSONL 解析失败：${filePath}:${lineNumber}`)
+      }
+      yield record
+    }
+  }
+}
+
 async function streamJsonlRecords(
   sessionId: string,
   agent: string,
   sourcePath: string,
   writeOutput: NonNullable<SessionsShowDeps['writeOutput']>,
 ): Promise<void> {
-  let recordIndex = 0
-  for (const filePath of jsonlFiles(sourcePath, agent, false)) {
-    if (agent === 'gemini' && path.extname(filePath).toLowerCase() === '.json') {
-      let record: unknown
-      try {
-        record = JSON.parse(fs.readFileSync(filePath, 'utf8'))
-      } catch {
-        throw new Error(`${agent} JSON 解析失败：${filePath}`)
-      }
-      const shouldContinue = await writeStreamRecord(
-        sessionId,
-        agent,
-        recordIndex,
-        record,
-        writeOutput,
-      )
-      if (!shouldContinue) return
-      recordIndex++
-      continue
-    }
-    const input = fs.createReadStream(filePath, { encoding: 'utf8' })
-    const lines = readline.createInterface({ input, crlfDelay: Infinity })
-    let lineNumber = 0
-    try {
-      for await (const rawLine of lines) {
-        lineNumber++
-        const line = rawLine.replace(/^\uFEFF/, '')
-        if (!line.trim()) continue
-        let record: unknown
-        try {
-          record = JSON.parse(line)
-        } catch {
-          throw new Error(`${agent} JSONL 解析失败：${filePath}:${lineNumber}`)
-        }
-        const shouldContinue = await writeStreamRecord(
-          sessionId,
-          agent,
-          recordIndex,
-          record,
-          writeOutput,
-        )
-        recordIndex++
-        if (!shouldContinue) return
-      }
-    } finally {
-      lines.close()
-      input.destroy()
-    }
+  let index = 0
+  for await (const record of jsonlRecords(sourcePath, agent, true)) {
+    if (!await writeStreamRecord(sessionId, agent, index++, record, writeOutput)) return
   }
-  if (recordIndex === 0) throw new Error(`${agent} session 没有可解析内容：${sourcePath}`)
+  if (!index) throw new Error(`${agent} session 没有可解析内容：${sourcePath}`)
 }
 
 async function streamRecords(
@@ -219,28 +200,10 @@ async function streamRecords(
   if (recordIndex === 0) throw new Error(emptyMessage)
 }
 
-function readJsonlRecords(sourcePath: string, agent: string): unknown[] {
+async function readJsonlRecords(sourcePath: string, agent: string): Promise<unknown[]> {
   const records: unknown[] = []
-  for (const filePath of jsonlFiles(sourcePath, agent)) {
-    if (agent === 'gemini' && path.extname(filePath).toLowerCase() === '.json') {
-      try {
-        records.push(JSON.parse(fs.readFileSync(filePath, 'utf8')))
-      } catch {
-        throw new Error(`${agent} JSON 解析失败：${filePath}`)
-      }
-      continue
-    }
-    const lines = fs.readFileSync(filePath, 'utf8').replace(/^\uFEFF/, '').split(/\r?\n/)
-    for (const [index, line] of lines.entries()) {
-      if (!line.trim()) continue
-      try {
-        records.push(JSON.parse(line))
-      } catch {
-        throw new Error(`${agent} JSONL 解析失败：${filePath}:${index + 1}`)
-      }
-    }
-  }
-  if (records.length === 0) throw new Error(`${agent} session 没有可解析内容：${sourcePath}`)
+  for await (const record of jsonlRecords(sourcePath, agent, false)) records.push(record)
+  if (!records.length) throw new Error(`${agent} session 没有可解析内容：${sourcePath}`)
   return records
 }
 
@@ -256,12 +219,12 @@ function copilotStorePath(sourcePath: string): string | undefined {
   return undefined
 }
 
-function readCopilotSession(sessionId: string, sourcePath: string): Record<string, unknown> {
+async function readCopilotSession(sessionId: string, sourcePath: string): Promise<Record<string, unknown>> {
   const eventsPath = path.basename(sourcePath) === 'events.jsonl'
     ? sourcePath
     : path.join(path.dirname(sourcePath), 'events.jsonl')
   if (fs.existsSync(eventsPath)) {
-    return { source: 'events.jsonl', records: readJsonlRecords(eventsPath, 'copilot') }
+    return { source: 'events.jsonl', records: await readJsonlRecords(eventsPath, 'copilot') }
   }
 
   const storePath = copilotStorePath(sourcePath)
@@ -345,7 +308,7 @@ export async function runSessionsShow(
       await streamJsonlRecords(sessionId, session.agent, session.source_path, writeOutput)
       return
     }
-    const records = readJsonlRecords(session.source_path, session.agent)
+    const records = await readJsonlRecords(session.source_path, session.agent)
     console.log(JSON.stringify({ sessionId, agent: session.agent, records }, null, 2))
     return
   }
@@ -354,7 +317,7 @@ export async function runSessionsShow(
       await streamCopilotSession(sessionId, session.source_path, writeOutput)
       return
     }
-    const content = readCopilotSession(sessionId, session.source_path)
+    const content = await readCopilotSession(sessionId, session.source_path)
     console.log(JSON.stringify({ sessionId, agent: session.agent, ...content }, null, 2))
     return
   }

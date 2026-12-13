@@ -1,5 +1,6 @@
 import fs from 'node:fs'
 import path from 'node:path'
+import { isZstdFile, readJsonlLines } from '../jsonl.js'
 import type {
   AgentAdapter,
   DiscoveredSession,
@@ -11,18 +12,19 @@ import {
   defaultNormalize,
   fileHash,
   fileMtime,
-  readFirstLine,
-  readJsonlObjects,
 } from './shared.js'
 
-// Match UUID at end of filename: some-name-<uuid>.jsonl
-const UUID_SUFFIX_RE = /([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.jsonl$/i
+const UUID_SUFFIX_RE = /([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.jsonl(?:\.zst)?$/i
 
 export const codexAdapter: AgentAdapter = {
   name: 'codex',
 
   async probe(agentSourceDir: string) {
     const sessionsDir = path.join(agentSourceDir, 'sessions')
+    const archive = path.join(agentSourceDir, 'archived_sessions')
+    if (fs.existsSync(archive) && fs.readdirSync(archive).some(name => UUID_SUFFIX_RE.test(name))) {
+      return { matched: true }
+    }
     if (!fs.existsSync(sessionsDir)) return { matched: false, reason: 'no sessions/ directory' }
     // 区分点：codex 的 sessions/ 下是数字年份子目录
     for (const entry of fs.readdirSync(sessionsDir, { withFileTypes: true })) {
@@ -42,11 +44,12 @@ export const codexAdapter: AgentAdapter = {
     }
     if (!fs.existsSync(discovered.sourcePath)) return parsed
 
-    const objs = readJsonlObjects(discovered.sourcePath)
     let firstTs: string | undefined
     let lastTs: string | undefined
 
-    for (const obj of objs) {
+    for await (const line of readJsonlLines(discovered.sourcePath)) {
+      if (!line.trim()) continue
+      const obj = JSON.parse(line) as Record<string, unknown>
       if (typeof obj.timestamp === 'string') {
         if (!firstTs) firstTs = obj.timestamp
         lastTs = obj.timestamp
@@ -79,8 +82,14 @@ export const codexAdapter: AgentAdapter = {
     const hints: ProjectHint[] = []
     if (!fs.existsSync(discovered.sourcePath)) return hints
 
+    let firstLine: string | undefined
+    for await (const line of readJsonlLines(discovered.sourcePath)) {
+      firstLine = line
+      break
+    }
+    if (!firstLine) return hints
     try {
-      const obj = JSON.parse(readFirstLine(discovered.sourcePath)) as Record<string, unknown>
+      const obj = JSON.parse(firstLine) as Record<string, unknown>
       const payload = obj.payload as Record<string, unknown> | undefined
       if (obj.type === 'session_meta' && typeof payload?.cwd === 'string' && payload.cwd) {
         hints.push({
@@ -123,11 +132,10 @@ export const codexAdapter: AgentAdapter = {
     }
 
     for (const root of roots) {
-      for (const filePath of collectFilesRecursive(root, (candidate) => {
-        return UUID_SUFFIX_RE.test(path.basename(candidate))
-      })) {
-        collectFile(filePath)
-      }
+      // 活动目录优先于归档目录。同一目录树内优先选明文，避免压缩切换时重复索引。
+      const files = collectFilesRecursive(root, candidate => UUID_SUFFIX_RE.test(path.basename(candidate)))
+      files.sort((a, b) => Number(isZstdFile(a)) - Number(isZstdFile(b)))
+      for (const filePath of files) collectFile(filePath)
     }
 
     return [...sessions.values()]
