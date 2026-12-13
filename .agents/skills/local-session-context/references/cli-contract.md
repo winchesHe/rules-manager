@@ -22,7 +22,7 @@ memory-manager context prepare --query-json '<json>'
 memory-manager context prepare --query-file /absolute/path/query.json
 memory-manager context status <run-id>
 memory-manager context sessions <run-id> [--cursor <cursor>] [--limit <1-200>]
-memory-manager context outcomes <run-id> [--status matched|not_matched|unknown] [--cursor <cursor>] [--limit <1-200>]
+memory-manager context outcomes <run-id> [--status matched|not_matched|deleted|unknown] [--cursor <cursor>] [--limit <1-200>]
 memory-manager context proofs <run-id> --session <session-id> [--cursor <cursor>] [--limit <1-200>]
 memory-manager context locate <run-id> --session <session-id> --event <index>
 memory-manager context read <run-id> --session <session-id> --part <n>
@@ -240,6 +240,7 @@ session_id | prepare_selection | current_selection | changed
 ## 错误处理
 
 - scan 有错误：记录扫描不完整，不声称候选集合完整。
+- `coverage.deleted` 单列 T3 源库已标记删除的历史记录，数量为零时省略。它们不进入 `candidates` 和 `unknown`。用 `context outcomes <run-id> --status deleted` 查看。普通的索引缺失、缺库或读取失败仍为 `unknown`。
 - `unknownSource>0`：来源缺失、损坏或不支持；读取 unknown outcome 的错误码。
 - `unknownOrigin>0`：关键词只出现在无法判定来源的消息；不当作命中或未命中。
 - `unknownToolParse>0`：疑似嵌套工具调用无法解析；不当作未命中。

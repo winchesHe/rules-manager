@@ -10,7 +10,7 @@ import {
   locateSessionContextEvent,
   readSessionContextPart,
 } from '../session-context-run.js'
-import { runSessionQuery } from '../session-query.js'
+import { runSessionQuery, type SessionSelectionOutcome } from '../session-query.js'
 
 interface ContextPrepareOptions {
   queryJson?: string
@@ -30,7 +30,7 @@ interface ContextPageOptions {
 }
 
 interface ContextOutcomeOptions extends ContextPageOptions {
-  status?: 'matched' | 'not_matched' | 'unknown'
+  status?: SessionSelectionOutcome['selectionStatus']
 }
 
 function writeJson(value: unknown): void {

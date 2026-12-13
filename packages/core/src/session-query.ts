@@ -220,7 +220,7 @@ export interface SessionSelectionOutcome {
   projectSlug: string
   updatedAt: string
   status: SessionStatus
-  selectionStatus: 'matched' | 'not_matched' | 'unknown'
+  selectionStatus: PredicateResult['status'] | 'deleted'
   eventCount: number
   proofs: MatchProof[]
   sourceRevision?: SessionEventReadResult['sourceRevision']
@@ -229,6 +229,8 @@ export interface SessionSelectionOutcome {
 }
 
 export interface SelectionCoverage {
+  /** 有明确删除标记的记录不计入可查询候选。 */
+  deleted?: number
   candidates: number
   inspected: number
   matched: number
@@ -1011,7 +1013,7 @@ export function evaluateSessionQueryContent(
     : predicateResult('matched', [{ kind: 'all' }])
 }
 
-function sourceUnknownOutcome(
+function unavailableOutcome(
   candidate: CandidateRow,
   source: SessionEventReadResult,
 ): SessionSelectionOutcome {
@@ -1021,7 +1023,7 @@ function sourceUnknownOutcome(
     projectSlug: candidate.slug,
     updatedAt: candidate.updated_at,
     status: candidate.status,
-    selectionStatus: 'unknown',
+    selectionStatus: source.errorCode === 'SESSION_DELETED' ? 'deleted' : 'unknown',
     eventCount: 0,
     proofs: [],
     sourceRevision: source.sourceRevision,
@@ -1046,7 +1048,7 @@ export async function runSessionQuery(
       { homeDir: options.homeDir, signal: options.signal },
     )
     if (source.status === 'unavailable' || source.status === 'failed') {
-      outcomes.push(sourceUnknownOutcome(candidate, source))
+      outcomes.push(unavailableOutcome(candidate, source))
       continue
     }
 
@@ -1085,8 +1087,10 @@ export async function runSessionQuery(
     outcome.errorCode === 'QUERY_TOOL_PARSE_UNKNOWN'
   )).length
   const unknownSource = unknownOutcomes.length - unknownOrigin - unknownToolParse
+  const deleted = outcomes.filter(outcome => outcome.selectionStatus === 'deleted').length
   const coverage: SelectionCoverage = {
-    candidates: outcomes.length,
+    ...(deleted > 0 ? { deleted } : {}),
+    candidates: outcomes.length - deleted,
     inspected: matched + notMatched,
     matched,
     notMatched,

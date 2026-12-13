@@ -26,7 +26,7 @@ describe('formatScanSummary', () => {
         errors: 0,
         changes: { new: [], updated: [], missing: [] },
       }),
-    ).toBe('新增 681 · 更新 0 · 删除 0 · 错误 0')
+    ).toBe('新增 681 · 更新 0 · 未发现 0 · 错误 0')
   })
 })
 

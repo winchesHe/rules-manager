@@ -27,7 +27,7 @@ memory-manager 不把对话正文、工具输出或 LLM Prompt 存进自己的�
 | Agent | 主要数据源 |
 |---|---|
 | Claude | JSONL |
-| Codex | JSONL |
+| Codex | JSONL、Zstandard 压缩的 JSONL（`.jsonl.zst`） |
 | GitHub Copilot | JSONL / YAML |
 | Cursor | JSONL |
 | OpenCode | SQLite |
@@ -35,7 +35,7 @@ memory-manager 不把对话正文、工具输出或 LLM Prompt 存进自己的�
 
 ## 快速开始
 
-需要 Node.js 和 npm。克隆仓库后安装依赖并构建 CLI：
+需要 Node.js 和 npm。读取 Codex 的压缩会话时还需要在 PATH 中提供 `zstd`（macOS 可用 `brew install zstd`）。扫描和查询直接读取源文件，无需手动解压。克隆仓库后安装依赖并构建 CLI：
 
 ```bash
 npm install

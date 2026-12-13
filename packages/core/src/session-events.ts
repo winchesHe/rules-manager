@@ -1,9 +1,9 @@
 import crypto from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
-import { readT3Thread } from './t3-source.js'
+import { isT3ThreadDeleted, readT3Thread } from './t3-source.js'
 import { antigravityTitle } from './antigravity-source.js'
-import readline from 'node:readline'
+import { readJsonlLines } from './jsonl.js'
 import Database from 'better-sqlite3'
 import { collectFilesRecursive } from './adapters/shared.js'
 import { throwIfAborted } from './abort.js'
@@ -565,16 +565,9 @@ async function readJsonlEvents(
   let readError: unknown
 
   for (const file of watermark.files) {
-    if (file.size === 0) continue
-    const input = fs.createReadStream(file.filePath, {
-      encoding: 'utf8',
-      start: 0,
-      end: file.size - 1,
-    })
-    const lines = readline.createInterface({ input, crlfDelay: Number.POSITIVE_INFINITY })
     let lineNumber = 0
     try {
-      for await (const rawLine of lines) {
+      for await (const rawLine of readJsonlLines(file.filePath, file.size)) {
         throwIfAborted(signal)
         lineNumber++
         const line = lineNumber === 1 ? rawLine.replace(/^\uFEFF/, '') : rawLine
@@ -600,9 +593,6 @@ async function readJsonlEvents(
       }
     } catch (error) {
       readError = error
-    } finally {
-      lines.close()
-      input.destroy()
     }
     if (readError) break
   }
@@ -955,8 +945,17 @@ async function readStoredSession(
 ): Promise<EventReadAttempt> {
   if (session.agent === 'antigravity') return readAntigravityEvents(session.source_path, session.id)
   if (session.agent === 't3') {
-    const snapshot = readT3Thread(session.source_path, decodeURIComponent(session.id.slice(3)))
-    if (!snapshot) throw sourceMissing('t3', session.id)
+    const id = decodeURIComponent(session.id.slice(3))
+    const missing = session.status === 'missing'
+    const snapshot = missing ? undefined : readT3Thread(session.source_path, id)
+    if (!snapshot) {
+      // 扫描未发现线程也可能是库或索引异常，只有源端的删除标记能证明它已删除。
+      if (isT3ThreadDeleted(session.source_path, id)) {
+        throw new SessionEventReaderError('SESSION_DELETED', `T3 线程已删除：${session.id}`)
+      }
+      if (missing) throw new SessionEventReaderError('SESSION_INDEX_UNAVAILABLE', 'T3 线程索引缺失')
+      throw sourceMissing('t3', session.id)
+    }
     const events = assignIndexes([{ kind: 'metadata', content: { title: snapshot.thread.title },
       sourceLocator: 'thread:title' }])
     for (const message of snapshot.messages) {
@@ -1118,7 +1117,7 @@ export async function readSessionEventSources(
       }))
       continue
     }
-    if (session.status === 'missing' || session.status === 'error') {
+    if ((session.status === 'missing' && session.agent !== 't3') || session.status === 'error') {
       results.push(result(reference, 'unavailable', [], {
         projectSlug: session.slug,
         errorCode: 'SESSION_INDEX_UNAVAILABLE',
@@ -1148,7 +1147,8 @@ export async function readSessionEventSources(
         : new SessionEventReaderError('SOURCE_READ_FAILED', String(error))
       results.push(result(
         reference,
-        readerError.code === 'SOURCE_NOT_FOUND' ? 'unavailable' : 'failed',
+        ['SOURCE_NOT_FOUND', 'SESSION_DELETED', 'SESSION_INDEX_UNAVAILABLE'].includes(readerError.code)
+          ? 'unavailable' : 'failed',
         [],
         {
           projectSlug: session.slug,

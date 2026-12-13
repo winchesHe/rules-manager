@@ -135,17 +135,17 @@ context
 
 context
   .command('outcomes <run-id>')
-  .description('分页列出候选 Session 的命中、未命中或未知结果')
-  .option('--status <status>', 'matched / not_matched / unknown')
+  .description('分页列出 Session 的命中、未命中、已删除或未知结果')
+  .option('--status <status>', 'matched / not_matched / deleted / unknown')
   .option('--cursor <cursor>', '下一页游标（默认 0）')
   .option('--limit <n>', '每页数量（1-200）', (value: string) => Number(value))
   .action((runId: string, opts: {
-    status?: 'matched' | 'not_matched' | 'unknown'
+    status?: 'matched' | 'not_matched' | 'deleted' | 'unknown'
     cursor?: string
     limit?: number
   }) => {
-    if (opts.status && !['matched', 'not_matched', 'unknown'].includes(opts.status)) {
-      throw new Error('--status 必须是 matched、not_matched 或 unknown')
+    if (opts.status && !['matched', 'not_matched', 'deleted', 'unknown'].includes(opts.status)) {
+      throw new Error('--status 必须是 matched、not_matched、deleted 或 unknown')
     }
     runContextOutcomes(runId, opts)
   })
